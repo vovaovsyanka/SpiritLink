@@ -1,16 +1,14 @@
 # Весь сервис одной командой:  docker compose up -d --wait
 #
 # Три контейнера:
-#   db      — PostgreSQL (игроки, прогресс, журнал попыток); данные лежат в томе db-data и переживают пересоздание контейнера
-#   app     — бэкенд: FastAPI + общий BERT на процессоре; языковые модели берёт у LLM-сервиса сервера
-#   web     — nginx: игра (Unity WebGL) и проксирование API; единственный контейнер, торчащий наружу
-# и один вспомогательный:
-#   backup  — по расписанию делает копию базы (pg_dump)
+#   db   — PostgreSQL (игроки, прогресс, журнал попыток); данные лежат в томе db-data и переживают пересоздание контейнера
+#   app  — бэкенд: FastAPI + общий BERT на процессоре; языковые модели берёт у LLM-сервиса сервера
+#   web  — nginx: игра (Unity WebGL) и проксирование API; единственный контейнер с портом наружу
 #
-# Настройки берутся из файла .env рядом (образец — .env.example). Один и тот же файл работает и для "prod", и для "stage":
-# их различают имя стенда (STAND_NAME) и порт.
+# Настройки берутся из файла .env рядом (образец — .env.example). На сервере .env пишет deploy/deploy.sh.
+# Резервные копии базы делает сама VM Panel (каждую ночь, карточка ВМ -> «Базы данных»).
 
-name: ${STAND_NAME:-spiritlink}
+name: spiritlink
 
 services:
   db:
@@ -48,7 +46,6 @@ services:
       LLM_BACKEND: ${LLM_BACKEND:-ollama}
       STUB_MODELS: ${STUB_MODELS:-0}
       STUB_LLM: ${STUB_LLM:-0}
-      STUB_LLM_DELAY_MS: ${STUB_LLM_DELAY_MS:-0}
       BERT_DEVICE: cpu
       OLLAMA_CONCURRENCY: ${OLLAMA_CONCURRENCY:-2}
       OLLAMA_MODELS: ${OLLAMA_MODELS:-}
@@ -61,13 +58,6 @@ services:
     volumes:
       # Веса BERT лежат на машине вне образа (1,6 ГБ, не публичные): только чтение
       - ${MODELS_DIR:-./bek-project/models}:/app/models:ro
-    networks:
-      default:
-      # Общая сеть с Prometheus (monitoring/): он ходит за метриками прямо в app, минуя nginx.
-      # Псевдоним у каждого стенда свой (spiritlink-prod-app, spiritlink-stage-app).
-      monitoring:
-        aliases:
-          - ${STAND_NAME:-spiritlink}-app
 
   web:
     image: ${WEB_IMAGE:-spiritlink-web:local}
@@ -83,30 +73,5 @@ services:
       # Снаружи порт всё равно закрыт группой безопасности OpenStack.
       - "${WEB_PORT:-8082}:8080"
 
-  backup:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      PGHOST: db
-      PGUSER: ${POSTGRES_USER:-spiritlink}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-      PGDATABASE: ${POSTGRES_DB:-spiritlink}
-      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-12}
-      BACKUP_KEEP: ${BACKUP_KEEP:-14}
-    volumes:
-      - ./backup:/backup:ro
-      - ${BACKUP_DIR:-./backups}:/backups
-    entrypoint: ["/bin/sh", "/backup/backup-loop.sh"]
-
 volumes:
   db-data:
-
-networks:
-  # Создаётся один раз командой:  docker network create spiritlink-monitoring
-  # (общая для стендов prod и stage и для Prometheus; см. compose.monitoring.yml)
-  monitoring:
-    name: spiritlink-monitoring
-    external: true
