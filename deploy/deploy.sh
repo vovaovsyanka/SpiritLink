@@ -72,6 +72,10 @@ fi
 cd - >/dev/null
 bash deploy/smoke.sh "http://127.0.0.1:$PORT"
 
-# Старые образы чистим, чтобы не копились на диске
-docker image prune -f >/dev/null
+# Старые версии образов удаляем: каждая весит около 2 ГБ, а диск ВМ — 30 ГБ.
+# -a: удаляются все образы, которыми не пользуется ни один контейнер (работающие не трогаются;
+# для отката старая версия снова скачается из registry).
+docker image prune -af >/dev/null
+# Временный пароль registry из задания на ВМ не храним
+docker logout "$CI_REGISTRY" >/dev/null
 echo "== SpiritLink выложен: тег $IMAGE_TAG, порт $PORT =="
